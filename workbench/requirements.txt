@@ -1,0 +1,4 @@
+deap==1.4.3
+scikit-learn==1.7.2
+numpy>=1.26
+torch==2.8.0
