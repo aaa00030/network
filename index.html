@@ -1,0 +1,863 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>网络拓扑优化工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#183248;font:15px/1.55 Inter,'Microsoft YaHei',sans-serif}header{background:#12344a;color:white;padding:18px 4vw;display:flex;align-items:center;justify-content:space-between}header strong{font-size:22px}#status{color:#b9e6df}main{display:grid;grid-template-columns:285px 1fr;gap:24px;max-width:1530px;margin:24px auto;padding:0 3vw}aside,section{background:white;border:1px solid #dae3e8;border-radius:12px;padding:20px;min-width:0}aside{align-self:start}h2{font-size:18px;margin:20px 0 10px}h2:first-child{margin-top:0}h3{font-size:15px;margin:8px 10px}input:not([type=checkbox]),select,textarea{display:block;width:100%;padding:9px;border:1px solid #becdd3;border-radius:6px;margin:6px 0 12px;font:inherit}textarea{min-height:95px}button{cursor:pointer;background:#f4f9f9;color:#174c53;border:1px solid #b6cdcc;border-radius:6px;padding:8px 14px;margin:7px 0;font:inherit}button:disabled{opacity:.5;cursor:default}.primary{background:#08796d;color:white;width:100%}small,#meta,article p{color:#526b78}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.title{display:flex;gap:16px;align-items:baseline}.title h2{margin:0 0 12px}article{border:1px solid #d7e4e7;border-radius:8px;overflow:hidden}article p{margin:4px 10px}canvas{width:100%;display:block;background:#f8fafb}#chart{cursor:crosshair}#answer,#note,#summary{white-space:pre-wrap}label{display:block;margin-top:12px}ol{max-height:210px;overflow:auto}button:hover:not(:disabled){filter:brightness(.95)}.notice{background:#eef7f6;border:1px solid #b6cdcc;border-radius:8px;padding:10px 12px;color:#365963;font-size:13px;margin:0 0 16px}@media(max-width:800px){main{grid-template-columns:1fr}.pair{grid-template-columns:1fr}header{gap:12px}header strong{font-size:18px}}
+</style>
+</head>
+<body>
+<header><strong>网络拓扑优化工作台</strong><span id="status" role="status">正在载入示例</span></header>
+<main>
+<aside>
+<p class="notice">GitHub Pages 静态版：导入、R 评估和下方算法在当前浏览器内计算。随机森林、图 Transformer、大模型解析与解读需要本地 Python 服务；完整运行方式见仓库 README。</p>
+<h2>导入拓扑</h2>
+<label>文件格式<select id="kind"><option value="edges">边表 · TXT / CSV</option><option value="matrix">邻接矩阵 · TXT / CSV</option></select></label>
+<input type="file" id="file" accept=".txt,.csv,.tsv,.edges,.edgelist,.dat">
+<small>UTF-8 文本，无表头，用空格或逗号分隔。</small>
+<label>示例网络类型<select id="family"><option value="ws">WS 小世界网络</option><option value="ba">BA 优先连接网络</option><option value="er">ER 随机图</option></select></label>
+<button id="sample">载入示例网络</button>
+<h2>优化要求</h2>
+<textarea id="request">保持每个节点的连接数不变，最多换边 5 次，提高关键节点失效后的连通性。</textarea>
+<button id="plan">解析要求</button>
+<p id="note"></p>
+<label>优化算法<select id="method">
+<option value="greedy">抽样贪心搜索</option>
+<option value="smart">Smart Rewiring（论文适配）</option>
+<option value="degree">度数同配启发式（本地）</option>
+<option value="regression">在线线性收益预测</option>
+<option value="q_learning">表格 Q 学习</option>
+<option value="genetic">遗传搜索</option>
+</select></label>
+<label>最多换边次数（1–200）<input type="number" id="budget" value="5" min="1" max="200"></label>
+<small>换边保持连通和各节点度数，评估使用动态最高度失效（HDA）。静态版使用浏览器内固定伪随机种子，结果数值可能与本地 Python 服务不同。</small>
+<button class="primary" id="run">按当前配置优化</button>
+</aside>
+<section>
+<div class="title"><h2 id="name">网络视图</h2><span id="meta"></span></div>
+<div class="pair">
+<article><h3>原始拓扑</h3><canvas id="left" width="600" height="400"></canvas><p id="leftInfo"></p></article>
+<article><h3>优化拓扑</h3><canvas id="right" width="600" height="400"></canvas><p id="rightInfo"></p></article>
+</div>
+<small>灰色节点已失效，其他颜色区分剩余连通分量。橙色虚线为移除边，绿色粗线为新增边。</small>
+<h2>失效过程</h2>
+<p>横轴为已删除的节点数，纵轴为最大连通分量节点数。蓝线为原图，绿线为优化图。</p>
+<canvas id="chart" width="960" height="150"></canvas>
+<label>查看删除步数 <output id="stepText">0</output><input id="step" type="range" min="0" max="0" value="0"></label>
+<h2>运行记录</h2>
+<select id="history" aria-label="选择运行记录"><option>尚无运行</option></select>
+<p id="summary"></p>
+<ol id="moves"></ol>
+<button id="export" disabled>导出优化边表</button>
+<button id="record" disabled>导出运行记录</button>
+<h2>结果解读</h2>
+<input id="question" value="这次改善主要发生在哪些失效阶段？" aria-label="关于本次运行的问题">
+<button id="ask">解读当前结果</button>
+<p id="answer" aria-live="polite"></p>
+</section>
+</main>
+<script>
+'use strict';
+
+/* ------------------------------------------------------------------ 基础工具 */
+function canonicalEdge(u, v) { return u < v ? [u, v] : [v, u]; }
+function sortEdges(edges) { return edges.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); }
+function edgeKey(edge) { return edge[0] + ',' + edge[1]; }
+function dot(a, b) { let total = 0; for (let i = 0; i < a.length; i++) total += a[i] * b[i]; return total; }
+function nowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
+
+class Rng {
+  constructor(seed = 1) { this.state = (Number(seed) || 0) >>> 0; }
+  next() {
+    let t = this.state += 0x6D2B79F5;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  randrange(n) { return Math.floor(this.next() * n); }
+  choice(arr) { return arr[this.randrange(arr.length)]; }
+  shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = this.randrange(i + 1);
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+    }
+    return arr;
+  }
+  sample(arr, k) {
+    const copy = arr.slice();
+    this.shuffle(copy);
+    return copy.slice(0, Math.max(0, Math.min(k, copy.length)));
+  }
+  choices(arr, k) {
+    const out = [];
+    for (let i = 0; i < k; i++) out.push(arr[this.randrange(arr.length)]);
+    return out;
+  }
+}
+
+/* ------------------------------------------------------------------ 图结构 */
+class Graph {
+  constructor(n, name = '') {
+    this.n = n;
+    this.name = name;
+    this.adj = Array.from({ length: n }, () => new Set());
+  }
+  hasEdge(u, v) { return this.adj[u].has(v); }
+  addEdge(u, v) {
+    if (u === v) throw new Error('self loop');
+    if (this.adj[u].has(v)) throw new Error('edge already exists');
+    this.adj[u].add(v);
+    this.adj[v].add(u);
+  }
+  removeEdge(u, v) { this.adj[u].delete(v); this.adj[v].delete(u); }
+  degree(v) { return this.adj[v].size; }
+  edges() {
+    const out = [];
+    for (let v = 0; v < this.n; v++)
+      for (const u of this.adj[v]) if (v < u) out.push([v, u]);
+    out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return out;
+  }
+  copy() {
+    const g = new Graph(this.n, this.name);
+    for (let v = 0; v < this.n; v++) g.adj[v] = new Set(this.adj[v]);
+    return g;
+  }
+  components() {
+    const n = this.n, seen = Array(n).fill(false), out = [];
+    for (let s = 0; s < n; s++) {
+      if (seen[s]) continue;
+      seen[s] = true;
+      const stack = [s], comp = [s];
+      while (stack.length) {
+        const v = stack.pop();
+        for (const u of this.adj[v]) {
+          if (!seen[u]) { seen[u] = true; comp.push(u); stack.push(u); }
+        }
+      }
+      out.push(comp);
+    }
+    return out;
+  }
+  largestComponentSize() {
+    let best = 0;
+    for (const c of this.components()) if (c.length > best) best = c.length;
+    return best;
+  }
+  isConnected() { return this.n > 0 && this.largestComponentSize() === this.n; }
+}
+
+function fromEdges(n, edges, name = '') {
+  const g = new Graph(n, name);
+  for (const [u, v] of edges) g.addEdge(u, v);
+  return g;
+}
+
+/* ------------------------------------------------------------------ 解析输入 */
+function parseGraph(text, kind) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+    .map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  const rows = lines.map(line => line.split(/[,\s]+/).filter(Boolean));
+  if (!rows.length) throw new Error('文件为空。');
+  if (kind === 'matrix') {
+    const n = rows.length;
+    if (n > 250 || rows.some(row => row.length !== n || row.some(x => x !== '0' && x !== '1')))
+      throw new Error('邻接矩阵必须是 0/1 方阵，最多 250 个节点。');
+    for (let i = 0; i < n; i++) {
+      if (rows[i][i] !== '0') throw new Error('无向简单图要求矩阵对称且对角线为 0。');
+      for (let j = 0; j < i; j++)
+        if (rows[i][j] !== rows[j][i]) throw new Error('无向简单图要求矩阵对称且对角线为 0。');
+    }
+    const edges = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (rows[i][j] === '1') edges.push([j, i]);
+    return { g: fromEdges(n, edges), labels: Array.from({ length: n }, (_, i) => String(i)) };
+  }
+  if (kind !== 'edges' || rows.some(row => row.length !== 1 && row.length !== 2))
+    throw new Error('每行填写两个节点名；单独一个节点名表示声明节点。');
+  const names = new Set();
+  for (const row of rows) for (const x of row) names.add(x);
+  if (names.size > 250 || [...names].some(x => x.length > 64))
+    throw new Error('最多 250 个节点，节点名限 64 字符。');
+  const numeric = x => /^[0-9]+$/.test(x);
+  const labels = [...names].sort((x, y) => {
+    const nx = numeric(x), ny = numeric(y);
+    if (nx && ny) {
+      const a = BigInt(x), b = BigInt(y);
+      if (a < b) return -1;
+      if (a > b) return 1;
+      return x < y ? -1 : x > y ? 1 : 0;
+    }
+    if (nx !== ny) return nx ? -1 : 1;
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+  const ids = new Map(labels.map((x, i) => [x, i]));
+  const edges = rows.filter(row => row.length === 2)
+    .map(row => canonicalEdge(ids.get(row[0]), ids.get(row[1])));
+  const seen = new Set();
+  for (const [u, v] of edges) {
+    if (u === v) throw new Error('边表包含自环或重复边，请检查文件。');
+    const key = edgeKey([u, v]);
+    if (seen.has(key)) throw new Error('边表包含自环或重复边，请检查文件。');
+    seen.add(key);
+  }
+  return { g: fromEdges(labels.length, edges), labels };
+}
+
+/* ------------------------------------------------------------------ 攻击与鲁棒性 */
+function hdaOrder(g) {
+  const n = g.n;
+  const deg = g.adj.map(s => s.size);
+  const alive = Array(n).fill(true);
+  const order = [];
+  const heap = [];
+  const less = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  const push = item => {
+    heap.push(item);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (less(heap[i], heap[p])) {
+        const tmp = heap[i]; heap[i] = heap[p]; heap[p] = tmp; i = p;
+      } else break;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        const l = 2 * i + 1;
+        if (l >= heap.length) break;
+        let m = l;
+        const r = l + 1;
+        if (r < heap.length && less(heap[r], heap[l])) m = r;
+        if (less(heap[m], heap[i])) {
+          const tmp = heap[i]; heap[i] = heap[m]; heap[m] = tmp; i = m;
+        } else break;
+      }
+    }
+    return top;
+  };
+  for (let v = 0; v < n; v++) push([-deg[v], v]);
+  while (heap.length) {
+    const [negd, v] = pop();
+    if (!alive[v]) continue;
+    if (-negd !== deg[v]) { push([-deg[v], v]); continue; }
+    order.push(v);
+    alive[v] = false;
+    for (const u of g.adj[v]) if (alive[u]) deg[u]--;
+  }
+  return order;
+}
+
+function robustnessR(g, order) {
+  const n = g.n;
+  if (n <= 1) return 0;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const size = Array(n).fill(1);
+  const alive = new Uint8Array(n);
+  const find = x => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+    return x;
+  };
+  let total = 0, largest = 1;
+  for (let q = n - 1; q >= 1; q--) {
+    const v = order[q];
+    alive[v] = 1;
+    for (const u of g.adj[v]) {
+      if (!alive[u]) continue;
+      let ru = find(u), rv = find(v);
+      if (ru === rv) continue;
+      if (size[ru] < size[rv]) { const tmp = ru; ru = rv; rv = tmp; }
+      parent[rv] = ru;
+      size[ru] += size[rv];
+      if (size[ru] > largest) largest = size[ru];
+    }
+    total += largest;
+  }
+  return total / (n * n);
+}
+
+function robustnessCurve(g, order) {
+  const n = g.n;
+  const alive = Array(n).fill(true);
+  const curve = [n];
+  for (const v of order) {
+    alive[v] = false;
+    let best = 0;
+    const seen = Array(n).fill(false);
+    for (let s = 0; s < n; s++) {
+      if (!alive[s] || seen[s]) continue;
+      seen[s] = true;
+      const stack = [s];
+      let count = 1;
+      while (stack.length) {
+        const x = stack.pop();
+        for (const y of g.adj[x]) {
+          if (alive[y] && !seen[y]) { seen[y] = true; count++; stack.push(y); }
+        }
+      }
+      if (count > best) best = count;
+    }
+    curve.push(best);
+  }
+  return curve;
+}
+
+function snapshot(g) {
+  const order = hdaOrder(g);
+  const curve = robustnessCurve(g, order);
+  curve[0] = g.largestComponentSize();
+  return { edges: g.edges(), order, curve, r: robustnessR(g, order) };
+}
+
+/* ------------------------------------------------------------------ 保度双边交换 */
+class Swap {
+  constructor(removed, added) { this.removed = removed; this.added = added; }
+  toDict() { return { removed: this.removed.map(e => e.slice()), added: this.added.map(e => e.slice()) }; }
+}
+
+function staysConnected(g, removed, added) {
+  const n = g.n;
+  if (n === 0) return true;
+  const rem = new Set(removed.map(e => edgeKey(canonicalEdge(e[0], e[1]))));
+  const extra = Array.from({ length: n }, () => []);
+  for (const [u, v] of added) { extra[u].push(v); extra[v].push(u); }
+  const seen = new Uint8Array(n);
+  seen[0] = 1;
+  let count = 1;
+  const stack = [0];
+  while (stack.length) {
+    const x = stack.pop();
+    for (const y of g.adj[x]) {
+      if (!seen[y] && !rem.has(edgeKey(canonicalEdge(x, y)))) {
+        seen[y] = 1; count++; stack.push(y);
+      }
+    }
+    for (const y of extra[x]) {
+      if (!seen[y]) { seen[y] = 1; count++; stack.push(y); }
+    }
+  }
+  return count === n;
+}
+
+function isLegal(g, swap, requireConnected = true) {
+  const [[a, b], [c, d]] = swap.removed;
+  for (const [u, v] of swap.removed) if (!g.hasEdge(u, v)) return false;
+  if (new Set([a, b, c, d]).size !== 4) return false;
+  for (const [u, v] of swap.added) {
+    if (u === v || g.hasEdge(u, v)) return false;
+  }
+  if (requireConnected && !staysConnected(g, swap.removed, swap.added)) return false;
+  return true;
+}
+
+function applyInplace(g, swap) {
+  for (const [u, v] of swap.removed) g.removeEdge(u, v);
+  for (const [u, v] of swap.added) g.addEdge(u, v);
+}
+
+class SwapGenerator {
+  constructor(g, seed = 0, requireConnected = true, maxTries = 64) {
+    this.g = g;
+    this.rng = new Rng(seed);
+    this.requireConnected = requireConnected;
+    this.maxTries = maxTries;
+    this._edges = g.edges();
+    this._dirty = false;
+  }
+  refresh() { if (this._dirty) { this._edges = this.g.edges(); this._dirty = false; } }
+  finish(a, b, c, d) {
+    if (new Set([a, b, c, d]).size !== 4) return null;
+    const removed = sortEdges([canonicalEdge(a, b), canonicalEdge(c, d)]);
+    let pairings = [[[a, c], [b, d]], [[a, d], [b, c]]];
+    if (this.rng.next() < 0.5) pairings = [pairings[1], pairings[0]];
+    for (const p of pairings) {
+      const added = sortEdges([canonicalEdge(p[0][0], p[0][1]), canonicalEdge(p[1][0], p[1][1])]);
+      const swap = new Swap(removed, added);
+      if (isLegal(this.g, swap, this.requireConnected)) return swap;
+    }
+    return null;
+  }
+  uniform() {
+    const edges = this._edges;
+    if (edges.length < 2) return null;
+    for (let t = 0; t < this.maxTries; t++) {
+      const e1 = edges[this.rng.randrange(edges.length)];
+      const e2 = edges[this.rng.randrange(edges.length)];
+      if (e1[0] === e2[0] && e1[1] === e2[1]) continue;
+      const swap = this.finish(e1[0], e1[1], e2[0], e2[1]);
+      if (swap) return swap;
+    }
+    return null;
+  }
+  sample() { this.refresh(); return this.uniform(); }
+  sampleMany(count) {
+    const out = [], seen = new Set();
+    let guard = 0;
+    while (out.length < count && guard < count * 20) {
+      guard++;
+      const s = this.sample();
+      if (!s) break;
+      const key = s.removed.map(edgeKey).join('|') + '/' + s.added.map(edgeKey).join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(s);
+    }
+    return out;
+  }
+  apply(swap) { applyInplace(this.g, swap); this._dirty = true; }
+}
+
+/* ------------------------------------------------------------------ 优化算法 */
+function features(g, swap) {
+  const stats = edges => {
+    let similarity = 0, overlap = 0;
+    for (const [u, v] of edges) {
+      const a = g.adj[u], b = g.adj[v];
+      similarity += Math.min(a.size, b.size) / Math.max(a.size, b.size, 1);
+      let inter = 0;
+      for (const x of a) if (b.has(x)) inter++;
+      overlap += inter / Math.max(a.size + b.size - inter, 1);
+    }
+    return [similarity / 2, overlap / 2];
+  };
+  const oldStats = stats(swap.removed), newStats = stats(swap.added);
+  return [1, newStats[0] - oldStats[0], newStats[1] - oldStats[1], newStats[0], newStats[1]];
+}
+
+function evaluateSwap(g, swap) {
+  const h = g.copy();
+  applyInplace(h, swap);
+  return [h, robustnessR(h, hdaOrder(h))];
+}
+
+function entry(swap, score, previous) {
+  return Object.assign({}, swap.toDict(), { gain: score - previous });
+}
+
+function smartPool(g, rng) {
+  const pool = [], seen = new Set();
+  for (let t = 0; t < 256; t++) {
+    const i = rng.randrange(g.n);
+    const ns = [...g.adj[i]].filter(v => g.adj[v].size > 1);
+    if (ns.length < 2) continue;
+    rng.shuffle(ns);
+    ns.sort((a, b) => g.adj[a].size - g.adj[b].size);
+    const j = ns[0], k = ns[ns.length - 1];
+    const m = rng.choice([...g.adj[j]].sort((a, b) => a - b));
+    const n2 = rng.choice([...g.adj[k]].sort((a, b) => a - b));
+    if (new Set([i, j, k, m, n2]).size !== 5) continue;
+    const removed = sortEdges([canonicalEdge(j, m), canonicalEdge(k, n2)]);
+    const added = sortEdges([canonicalEdge(j, k), canonicalEdge(m, n2)]);
+    const a = new Swap(removed, added);
+    const key = removed.map(edgeKey).join('|') + '/' + added.map(edgeKey).join('|');
+    if (!seen.has(key) && isLegal(g, a)) { pool.push(a); seen.add(key); }
+    if (pool.length === 32) break;
+  }
+  return pool;
+}
+
+function singleStep(g, budget, current, method) {
+  const generator = new SwapGenerator(g, 42);
+  const weights = [0, 0, 0, 0, 0];
+  const moves = [];
+  let count = 0;
+  for (let step = 0; step < budget; step++) {
+    let pool = method === 'smart' ? smartPool(g, generator.rng) : generator.sampleMany(32);
+    if (method === 'degree') {
+      pool = pool.slice().sort((a, b) => features(g, b)[1] - features(g, a)[1]).slice(0, 8);
+    }
+    if (method === 'regression' && step) {
+      const ranked = pool.slice().sort((a, b) => dot(features(g, b), weights) - dot(features(g, a), weights));
+      pool = ranked.slice(0, 6).concat(generator.rng.sample(ranked.slice(6), Math.min(2, ranked.length - 6)));
+    }
+    let best = null, bestR = current;
+    for (const a of pool) {
+      const [, score] = evaluateSwap(g, a);
+      count++;
+      if (method === 'regression') {
+        const x = features(g, a);
+        const residual = (score - current) * g.n - dot(weights, x);
+        for (let i = 0; i < 5; i++) weights[i] += 0.08 * residual * x[i];
+      }
+      if (score > bestR) { best = a; bestR = score; }
+    }
+    if (!best) break;
+    generator.apply(best);
+    moves.push(entry(best, bestR, current));
+    current = bestR;
+  }
+  return [g, moves, count];
+}
+
+function genetic(g, budget, current) {
+  const rng = new Rng(42);
+  const moves = [];
+  let count = 0;
+  while (moves.length < budget) {
+    const length = Math.min(3, budget - moves.length);
+    let population = Array.from({ length: 8 }, () =>
+      Array.from({ length }, () => rng.randrange(0x100000000)));
+    const cache = new Map();
+    let best = { score: current, g, path: [] };
+    for (let generation = 0; generation < 3; generation++) {
+      for (const genes of population) {
+        const key = genes.join(',');
+        if (cache.has(key)) continue;
+        let h = g, score = current;
+        const path = [];
+        for (const seed of genes) {
+          const a = new SwapGenerator(h, seed).sample();
+          if (!a) break;
+          const [h2, newScore] = evaluateSwap(h, a);
+          h = h2;
+          count++;
+          path.push(entry(a, newScore, score));
+          score = newScore;
+          if (score > best.score) best = { score, g: h, path: path.slice() };
+        }
+        cache.set(key, score);
+      }
+      if (generation === 2) break;
+      const individuals = population.map(genes => ({ genes, fitness: cache.get(genes.join(',')) }));
+      individuals.sort((a, b) => b.fitness - a.fitness);
+      const elite = individuals.slice(0, 4).map(x => x.genes);
+      population = elite.slice(0, 2).map(x => x.slice());
+      for (let c = 0; c < 6; c++) {
+        const [a, b] = rng.choices(elite, 2);
+        const cut = rng.randrange(length + 1);
+        const child = a.slice(0, cut).concat(b.slice(cut));
+        child[rng.randrange(length)] = rng.randrange(0x100000000);
+        population.push(child);
+      }
+    }
+    if (!best.path.length) break;
+    current = best.score;
+    g = best.g;
+    moves.push(...best.path);
+  }
+  return [g, moves, count];
+}
+
+function qLearning(g, budget, initial) {
+  const rng = new Rng(42);
+  const table = new Map();
+  let count = 0;
+  let best = { score: initial, g, path: [] };
+  for (let episode = 0; episode < 12; episode++) {
+    let h = g, score = initial;
+    const path = [];
+    for (let step = 0; step < budget; step++) {
+      const pool = new SwapGenerator(h, rng.randrange(0x100000000)).sampleMany(12);
+      if (!pool.length) break;
+      const stateKey = Math.min(3, Math.floor(step * 4 / budget)) + '|' + Math.round((score - initial) * 20);
+      if (!table.has(stateKey)) table.set(stateKey, [0, 0, 0]);
+      const values = table.get(stateKey);
+      let action;
+      if (rng.next() < 0.25) action = rng.randrange(3);
+      else {
+        const maximum = Math.max(...values);
+        action = rng.choice(values.map((v, i) => v === maximum ? i : -1).filter(i => i >= 0));
+      }
+      let a = pool[0];
+      if (action !== 0) {
+        let bestValue = features(h, a)[action];
+        for (let idx = 1; idx < pool.length; idx++) {
+          const value = features(h, pool[idx])[action];
+          if (value > bestValue) { a = pool[idx]; bestValue = value; }
+        }
+      } else {
+        a = rng.choice(pool);
+      }
+      const [h2, newScore] = evaluateSwap(h, a);
+      h = h2;
+      count++;
+      const reward = newScore - score;
+      path.push(entry(a, newScore, score));
+      score = newScore;
+      const nextKey = Math.min(3, Math.floor((step + 1) * 4 / budget)) + '|' + Math.round((score - initial) * 20);
+      const nextValues = table.get(nextKey);
+      const future = step + 1 < budget ? (nextValues ? Math.max(...nextValues) : 0) : 0;
+      values[action] += 0.25 * (reward + 0.95 * future - values[action]);
+      if (score > best.score) best = { score, g: h, path: path.slice() };
+    }
+  }
+  return [best.g, best.path, count];
+}
+
+const METHOD_NAMES = {
+  greedy: '抽样贪心搜索',
+  smart: 'Smart Rewiring（论文适配）',
+  degree: '度数同配启发式',
+  regression: '在线线性收益预测',
+  q_learning: '表格 Q 学习',
+  genetic: '遗传搜索'
+};
+
+function searchLocal(g, budget, initial, method) {
+  if (method === 'genetic') return genetic(g, budget, initial);
+  if (method === 'q_learning') return qLearning(g, budget, initial);
+  return singleStep(g, budget, initial, method);
+}
+
+function optimizeLocal(g, budget, method) {
+  if (!Number.isInteger(budget) || budget < 1 || budget > 200)
+    throw new Error('换边预算须为 1–200 的整数。');
+  if (!g.isConnected()) throw new Error('请使用连通网络进行优化。');
+  if (!METHOD_NAMES[method]) throw new Error('未知优化算法。');
+  const start = nowMs();
+  const before = snapshot(g);
+  const [finalGraph, moves, evaluations] = searchLocal(g, budget, before.r, method);
+  return {
+    before,
+    after: snapshot(finalGraph),
+    moves,
+    evaluations,
+    budget,
+    method,
+    method_name: METHOD_NAMES[method],
+    seed: 42,
+    seconds: (nowMs() - start) / 1000
+  };
+}
+
+/* ------------------------------------------------------------------ 示例网络 */
+const SAMPLE_TEXT = {"ws": "0 1\n0 2\n0 30\n0 31\n1 2\n1 6\n1 31\n2 3\n2 13\n3 5\n3 27\n4 5\n4 6\n4 11\n5 7\n5 14\n6 7\n6 25\n7 8\n7 14\n8 9\n8 10\n9 11\n9 19\n10 11\n10 23\n11 13\n12 13\n12 14\n13 14\n13 15\n14 15\n14 16\n15 16\n15 17\n16 17\n16 18\n17 19\n17 31\n18 19\n18 20\n18 26\n19 20\n19 26\n20 21\n20 22\n21 22\n21 23\n22 23\n22 31\n23 24\n23 25\n24 25\n24 26\n25 26\n25 27\n26 28\n27 28\n27 29\n28 29\n28 30\n29 30\n29 31\n30 31", "ba": "0 2\n0 4\n0 5\n0 26\n0 28\n1 2\n1 3\n1 5\n1 7\n1 9\n1 10\n1 18\n1 23\n2 3\n2 6\n2 8\n2 9\n2 11\n2 13\n2 16\n2 17\n2 18\n2 25\n3 4\n3 8\n3 13\n3 17\n3 29\n4 6\n4 19\n4 31\n5 11\n5 14\n5 15\n5 16\n5 19\n5 20\n5 21\n5 28\n6 7\n6 20\n6 21\n6 24\n7 23\n8 10\n8 12\n8 14\n8 15\n8 30\n10 12\n11 22\n11 25\n13 26\n17 30\n19 22\n19 27\n20 24\n21 29\n23 31\n24 27", "er": "0 6\n0 9\n0 14\n1 22\n1 23\n2 8\n2 13\n2 26\n3 4\n3 14\n3 21\n3 23\n3 25\n3 27\n3 29\n3 31\n4 5\n4 6\n4 12\n4 18\n4 20\n4 26\n5 11\n5 15\n5 27\n5 31\n6 9\n6 12\n6 23\n6 30\n7 9\n7 10\n7 14\n7 26\n8 15\n8 20\n8 27\n9 14\n9 20\n9 31\n10 21\n10 28\n11 15\n11 19\n11 31\n13 18\n13 28\n13 31\n16 18\n17 25\n17 26\n17 30\n18 24\n18 26\n19 23\n19 28\n19 31\n20 27\n21 22\n21 28\n22 24\n22 29\n23 26\n29 31"};
+
+/* ------------------------------------------------------------------ 页面交互 */
+function el(id) { return document.getElementById(id); }
+let source = null, imported = null, result = null, runs = [], busy = false;
+
+async function action(fn) {
+  if (busy) return;
+  busy = true;
+  const controls = document.querySelectorAll('button,input,select,textarea');
+  controls.forEach(x => x.dataset.wasDisabled = x.disabled ? '1' : '0');
+  controls.forEach(x => x.disabled = true);
+  el('status').textContent = '正在处理…';
+  try {
+    await fn();
+    el('status').textContent = '就绪';
+  } catch (e) {
+    el('status').textContent = e && e.message ? e.message : String(e);
+  } finally {
+    busy = false;
+    controls.forEach(x => x.disabled = x.dataset.wasDisabled === '1');
+    el('run').disabled = !imported || !imported.connected;
+    ['ask', 'record', 'export', 'history'].forEach(id => el(id).disabled = !result);
+  }
+}
+
+function load(text, kind, name) {
+  const parsed = parseGraph(text, kind);
+  const g = parsed.g;
+  imported = {
+    labels: parsed.labels,
+    connected: g.isConnected(),
+    parts: g.components().length,
+    view: snapshot(g)
+  };
+  source = { text, kind };
+  result = null;
+  runs = [];
+  el('name').textContent = name;
+  el('meta').textContent = `${parsed.labels.length} 个节点 · ${imported.view.edges.length} 条边 · ${imported.parts} 个连通分量`;
+  el('history').replaceChildren(new Option('尚无运行', ''));
+  el('moves').replaceChildren();
+  el('answer').textContent = '';
+  el('summary').textContent = '';
+  el('step').max = parsed.labels.length;
+  el('step').value = 0;
+  el('note').textContent = imported.connected
+    ? '已载入网络，可执行静态优化。'
+    : '当前网络不连通，请导入连通网络后再优化。';
+  render();
+}
+
+function selectRun() {
+  result = runs[Number(el('history').value)];
+  el('step').value = 0;
+  el('answer').textContent = '';
+  const b = result.before, a = result.after;
+  el('summary').textContent =
+    `动态最高度失效 R ${b.r.toFixed(5)} → ${a.r.toFixed(5)}，` +
+    `采用 ${result.moves.length} 次换边，评估 ${result.evaluations} 个候选，耗时 ${result.seconds.toFixed(3)} 秒。` +
+    (result.moves.length ? '' : '本次搜索未找到正收益动作。');
+  const edge = e => e.map(i => result.labels[i]).join('—');
+  el('moves').replaceChildren(...result.moves.map(m => {
+    const li = document.createElement('li');
+    li.textContent = `删除 ${m.removed.map(edge).join('、')}，加入 ${m.added.map(edge).join('、')}，ΔR ${m.gain >= 0 ? '+' : ''}${m.gain.toFixed(5)}`;
+    return li;
+  }));
+  render();
+}
+
+function draw(id, view, other, removed) {
+  const c = el(id), ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const info = el(id + 'Info');
+  if (!view) { info.textContent = '运行优化后显示'; return; }
+  const n = imported.labels.length;
+  const alive = new Set(view.order.slice(removed));
+  const pts = Array.from({ length: n }, (_, i) => [
+    300 + 238 * Math.cos(2 * Math.PI * i / n - Math.PI / 2),
+    200 + 165 * Math.sin(2 * Math.PI * i / n - Math.PI / 2)
+  ]);
+  const adj = Array.from({ length: n }, () => []);
+  view.edges.forEach(([u, v]) => { adj[u].push(v); adj[v].push(u); });
+  const colors = new Map();
+  let groups = 0;
+  for (const i of alive) {
+    if (colors.has(i)) continue;
+    const color = `hsl(${(172 + groups++ * 83) % 360} 60% 38%)`;
+    const stack = [i];
+    colors.set(i, color);
+    while (stack.length) {
+      for (const j of adj[stack.pop()])
+        if (alive.has(j) && !colors.has(j)) { stack.push(j); colors.set(j, color); }
+    }
+  }
+  const keys = new Set((other ? other.edges : []).map(e => e.join(',')));
+  for (const [u, v] of view.edges) {
+    if (!alive.has(u) || !alive.has(v)) continue;
+    const diff = other && !keys.has([u, v].join(','));
+    ctx.strokeStyle = diff ? (id === 'left' ? '#ce7534' : '#168667') : '#c1d1dc';
+    ctx.lineWidth = diff ? 3 : 1;
+    ctx.setLineDash(diff && id === 'left' ? [5, 3] : []);
+    ctx.beginPath();
+    ctx.moveTo(...pts[u]);
+    ctx.lineTo(...pts[v]);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  pts.forEach(([x, y], i) => {
+    ctx.fillStyle = colors.get(i) || '#ced5d9';
+    ctx.beginPath();
+    ctx.arc(x, y, n <= 60 ? 4 : 2.5, 0, 2 * Math.PI);
+    ctx.fill();
+    if (n <= 45) {
+      ctx.fillStyle = '#304759';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(imported.labels[i].slice(0, 8), x + 5, y - 4);
+    }
+  });
+  info.textContent = `第 ${removed} 步 · ${groups} 个分量 · 最大分量 ${view.curve[removed]} 个节点`;
+}
+
+function render() {
+  if (!imported) return;
+  const before = imported.view, after = result ? result.after : null;
+  const q = Number(el('step').value), n = imported.labels.length;
+  el('stepText').textContent = `${q} / ${n}`;
+  draw('left', before, after, q);
+  draw('right', after, before, q);
+  const c = el('chart'), ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 960, 150);
+  for (const [v, color] of [[before, '#44729a'], [after, '#098578']]) {
+    if (!v) continue;
+    ctx.beginPath();
+    v.curve.forEach((size, i) => {
+      const x = 10 + 940 * i / n, y = 140 - 130 * size / n;
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#909da8';
+  const x = 10 + 940 * q / n;
+  ctx.beginPath();
+  ctx.moveTo(x, 0);
+  ctx.lineTo(x, 145);
+  ctx.stroke();
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function initUI() {
+  el('sample').onclick = () => action(async () => {
+    const family = el('family').value;
+    const label = el('family').selectedOptions[0].textContent;
+    await load(SAMPLE_TEXT[family], 'edges', label);
+  });
+  el('file').onchange = () => action(async () => {
+    const f = el('file').files[0];
+    if (f) {
+      if (f.size > 1000000) throw new Error('请选择小于 1 MB 的文件。');
+      await load(await f.text(), el('kind').value, f.name);
+    }
+    el('file').value = '';
+  });
+  el('plan').onclick = () => action(async () => {
+    const match = el('request').value.match(/(\d+)\s*(?:次|步)/);
+    const budget = match ? Number(match[1]) : 5;
+    if (!Number.isInteger(budget) || budget < 1 || budget > 200)
+      throw new Error('换边预算须为 1–200 的整数。');
+    el('budget').value = budget;
+    el('note').textContent = '静态版仅在本地解析阿拉伯数字的次数。请核对预算与固定约束。';
+  });
+  el('run').onclick = () => action(async () => {
+    const budget = Number(el('budget').value);
+    const method = el('method').value;
+    const parsed = parseGraph(source.text, source.kind);
+    if (!parsed.g.isConnected()) throw new Error('请使用连通网络进行优化。');
+    const run = optimizeLocal(parsed.g, budget, method);
+    run.labels = parsed.labels;
+    run.request = el('request').value;
+    run.name = el('name').textContent;
+    runs.push(run);
+    el('history').replaceChildren(...runs.map((x, i) =>
+      new Option(`运行 ${i + 1} · ${x.method_name} · 预算 ${x.budget} 次 · R ${x.after.r.toFixed(5)}`, i)));
+    el('history').value = runs.length - 1;
+    selectRun();
+  });
+  el('history').onchange = selectRun;
+  el('step').oninput = render;
+  el('chart').onclick = e => {
+    if (!imported || busy) return;
+    const rect = e.target.getBoundingClientRect();
+    el('step').value = Math.max(0, Math.min(imported.labels.length,
+      Math.round(((e.clientX - rect.left) * 960 / rect.width - 10) / 940 * imported.labels.length)));
+    render();
+  };
+  el('export').onclick = () => download('optimized_edges.txt',
+    [...result.labels, ...result.after.edges.map(e => e.map(i => result.labels[i]).join(' '))].join('\n'));
+  el('record').onclick = () => download('optimization_run.json', JSON.stringify(result, null, 2));
+  el('ask').onclick = () => action(async () => {
+    const q = Number(el('step').value), b = result.before, a = result.after;
+    const gaps = b.curve.map((x, i) => a.curve[i] - x);
+    const max = Math.max(...gaps), peak = gaps.indexOf(max);
+    el('answer').textContent =
+      `本地运行摘要：最大连通分量的改善在第 ${peak} 步首次达到最大值，多保留 ${max} 个节点。` +
+      `当前第 ${q} 步，原图和优化图的最大分量分别有 ${b.curve[q]} 和 ${a.curve[q]} 个节点。`;
+  });
+  try {
+    load(SAMPLE_TEXT.ws, 'edges', 'WS 小世界网络');
+    el('status').textContent = '就绪';
+  } catch (e) {
+    el('status').textContent = e && e.message ? e.message : String(e);
+  }
+}
+
+if (typeof document !== 'undefined' && document.getElementById) initUI();
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    Graph, Rng, parseGraph, hdaOrder, robustnessR, robustnessCurve, snapshot,
+    Swap, isLegal, SwapGenerator, smartPool, features, singleStep, genetic,
+    qLearning, optimizeLocal, SAMPLE_TEXT
+  };
+}
+</script>
+</body>
+</html>

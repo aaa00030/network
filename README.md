@@ -7,6 +7,7 @@
 ## 目录
 
 ```
+index.html             GitHub Pages 静态页面（浏览器内计算，无需 Python 服务）
 workbench/             Web 服务、页面资源、优化算法与候选生成辅助模块
   server.py            HTTP 服务与 API 分发
   optimizers.py       抽样贪心、Smart Rewiring、度数同配、随机森林、线性预测、遗传搜索、Q 学习
@@ -19,6 +20,12 @@ results/               工作台运行所需的图 Transformer 权重
 tests/                 核心正确性测试
 docs/                  工作台优化算法说明
 ```
+
+## GitHub Pages 静态页面
+
+仓库根目录的 `index.html` 是独立的浏览器端版本，不依赖 Python 服务，随仓库部署到 GitHub Pages 后可直接打开。它把导入、HDA 失效顺序、鲁棒性 R、保度换边合法性以及抽样贪心、Smart Rewiring、度数同配、在线线性收益预测、表格 Q 学习、遗传搜索放在页面内计算，示例网络也内嵌在页面中。
+
+静态版不包含随机森林、图 Transformer、大模型解析与解读；这些功能仍由本地 Python 服务提供。页面上的优化结果与本地服务使用同一组算法定义，但静态版使用页面内的伪随机数发生器，数值与 Python 服务不保证逐次一致。根目录页面与 `workbench/static/` 下的原页面互不引用，仍按上面的命令启动本地服务时原页面不受影响。
 
 ## 运行
 
